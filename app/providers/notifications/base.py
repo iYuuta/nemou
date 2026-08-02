@@ -9,11 +9,16 @@ Shared secrets (the Telegram bot token) come from app-level `Settings`, never
 from a per-client row; the client row carries only routing params (chat id).
 
 Implementations must:
-  - no-op when their own config is incomplete (missing token or chat id),
-    rather than raising — an unconfigured client is not an error;
-  - raise only on a genuine delivery failure.
-Both are isolated by `OwnerNotificationService`, so neither can propagate into
-the webhook pipeline.
+  - RAISE when their own config is incomplete (missing token or chat id). A
+    concrete notifier only gets built because the client's `notifier_type`
+    named it, so incomplete config is a misconfiguration, not a preference —
+    and a silent no-op there means the owner quietly stops receiving lead
+    alerts with nothing in the logs to say why;
+  - raise on a genuine delivery failure.
+A client that genuinely wants no notifications leaves `notifier_type` unset and
+gets a `NullNotifier`, which is the one legitimately silent path. All raises are
+isolated by `OwnerNotificationService`, so none can propagate into the webhook
+pipeline — they surface as logged errors.
 """
 
 from __future__ import annotations

@@ -32,10 +32,28 @@ class TelegramNotifier(NotifierBase):
     def send(self, message: str, **kwargs: Any) -> None:
         token = (self._cfg.telegram_bot_token or "").strip()
         chat_id = (self._chat_id or "").strip()
-        # Unconfigured (no platform token, or this client never set a chat id)
-        # is a no-op, not a failure — mirrors the other providers' early return.
-        if not token or not chat_id:
-            return
+        # A TelegramNotifier only exists because this client's `notifier_type`
+        # says TELEGRAM — it has explicitly opted in. So a missing token or chat
+        # id here is a MISCONFIGURATION, not "unconfigured", and must be loud:
+        # silently no-oping means the owner never learns they stopped receiving
+        # lead alerts. `OwnerNotificationService` catches and log_errors this, so
+        # it is loud in the logs while still unable to reach the webhook pipeline.
+        # (A client that wants no notifications leaves `notifier_type` unset and
+        # gets a NullNotifier instead — that path stays silent, as it should.)
+        if not token:
+            raise AppError(
+                "TELEGRAM_BOT_TOKEN is not set, but this client's notifier_type is "
+                "TELEGRAM — owner notifications cannot be delivered.",
+                500,
+                "TELEGRAM_TOKEN_MISSING",
+            )
+        if not chat_id:
+            raise AppError(
+                "notifier_config.chat_id is missing for this client, but its "
+                "notifier_type is TELEGRAM — owner notifications cannot be delivered.",
+                500,
+                "TELEGRAM_CHAT_ID_MISSING",
+            )
 
         def _call() -> None:
             response = httpx.post(

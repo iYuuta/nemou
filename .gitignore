@@ -10,3 +10,7 @@ __pycache__/
 venv/
 
 logs/
+
+# Local destructive DB utility — points at whatever .env resolves to (the live
+# Supabase shared with the dashboard), so it stays out of the repo.
+scripts/reset_chat_history.py

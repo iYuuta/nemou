@@ -77,6 +77,7 @@ from app.lib.lead_field_utils import (
     normalize_field_key,
     read_lead_value,
 )
+from app.lib.lead_notification_format import format_lead_notification
 from app.lib.product_metadata_fields import coerce_attribute_filter_values
 from app.lib.prompt_builder import (
     build_comment_private_reply_prompt,
@@ -778,20 +779,24 @@ class WebhookService:
                 # Reset BEFORE notifying — the reset is what prevents a re-fire
                 # on the next message; a notification failure must not skip it.
                 self.dependencies.conversation_repository.reset_conversation(conversation.id)
+                # DIVERGENCE from the TS source (deliberate): the source pasted
+                # `JSON.stringify(data, null, 2)` into the owner's alert, so the
+                # message arrived as braces, quotes and camelCase keys. This
+                # renders the same data as labelled lines, using THIS client's
+                # configured lead fields for the labels/order and its business
+                # type for the headline noun — so a restaurant reads "New
+                # reservation request" and a clinic "New appointment request".
+                subject, body = format_lead_notification(
+                    business_name=client.business_name,
+                    business_type=client.business_type,
+                    lead_data=persisted_lead_data,
+                    client_lead_fields=client_lead_fields,
+                    escalated=tool_state.escalate_to_human,
+                )
                 self.dependencies.notification_provider.notify_owner(
                     client=client,
-                    subject=(
-                        f"Human handoff requested: {client.business_name}"
-                        if tool_state.escalate_to_human
-                        else f"New qualified lead: {client.business_name}"
-                    ),
-                    body=(
-                        "The customer requested a human handoff.\n\n"
-                        + json.dumps(persisted_lead_data, indent=2, ensure_ascii=False)
-                        if tool_state.escalate_to_human
-                        else "A new lead is ready for handoff.\n\n"
-                        + json.dumps(persisted_lead_data, indent=2, ensure_ascii=False)
-                    ),
+                    subject=subject,
+                    body=body,
                     lead_id=lead.id,
                 )
             else:

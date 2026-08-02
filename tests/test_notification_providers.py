@@ -92,22 +92,46 @@ def test_telegram_sends_to_the_clients_chat_id(monkeypatch):
     assert calls[0]["json"]["text"] == "New lead\n\ndetails"
 
 
-def test_telegram_noops_without_a_chat_id(monkeypatch):
+# A TelegramNotifier exists only because the client's notifier_type named it,
+# so incomplete config is a misconfiguration and must be LOUD — a silent no-op
+# means the owner stops getting lead alerts with nothing in the logs. The
+# genuinely-silent path is NullNotifier (notifier_type unset), covered below.
+
+
+def test_telegram_raises_loudly_without_a_chat_id(monkeypatch):
     calls = []
     monkeypatch.setattr(telegram_mod.httpx, "post", lambda *a, **k: calls.append(1))
 
-    TelegramNotifier(chat_id=None, settings=_settings()).send("s")
+    with pytest.raises(AppError) as exc:
+        TelegramNotifier(chat_id=None, settings=_settings()).send("s")
 
-    assert calls == []
+    assert exc.value.code == "TELEGRAM_CHAT_ID_MISSING"
+    assert calls == []  # never attempted the send
 
 
-def test_telegram_noops_without_the_platform_token(monkeypatch):
+def test_telegram_raises_loudly_without_the_platform_token(monkeypatch):
     calls = []
     monkeypatch.setattr(telegram_mod.httpx, "post", lambda *a, **k: calls.append(1))
 
-    TelegramNotifier(chat_id="123", settings=_settings(telegram_bot_token=None)).send("s")
+    with pytest.raises(AppError) as exc:
+        TelegramNotifier(chat_id="123", settings=_settings(telegram_bot_token=None)).send("s")
 
+    assert exc.value.code == "TELEGRAM_TOKEN_MISSING"
     assert calls == []
+
+
+def test_misconfigured_telegram_is_logged_but_never_breaks_the_pipeline(monkeypatch):
+    """The loudness must stay isolated: OwnerNotificationService swallows it into
+    a logged error, so a bad notifier config can never abort a customer turn."""
+    monkeypatch.setattr(telegram_mod.httpx, "post", lambda *a, **k: None)
+    repo = SimpleNamespace(created=[], create=lambda **kw: repo.created.append(kw))
+    service = OwnerNotificationService(
+        repo, notifier_factory=lambda _c: TelegramNotifier(chat_id=None, settings=_settings())
+    )
+
+    service.notify_owner(client=_client(), subject="New lead", body="b")  # must not raise
+
+    assert len(repo.created) == 1  # dashboard audit row still written
 
 
 def test_telegram_send_failure_raises_after_retries(monkeypatch):

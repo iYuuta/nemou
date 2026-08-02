@@ -524,7 +524,12 @@ def test_handoff_creates_lead_resets_and_notifies():
     assert deps.lead_repository.created[0]["data"] == {"phone": "0600"}
     assert deps.conversation_repository.resets == ["conv-1"]
     assert len(deps.notification_provider.notifications) == 1
-    assert "New qualified lead" in deps.notification_provider.notifications[0]["subject"]
+    notification = deps.notification_provider.notifications[0]
+    assert notification["subject"] == "New lead: Acme"
+    # Body is labelled lines built from the client's own lead fields, NOT the
+    # raw JSON dump the TS source sent.
+    assert notification["body"] == "Phone: 0600"
+    assert "{" not in notification["body"]
     # handoff path does NOT call update_state
     assert deps.conversation_repository.state_updates == []
 

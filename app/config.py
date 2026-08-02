@@ -67,7 +67,9 @@ class Settings(BaseSettings):
     # One app-level bot token shared by every client; the per-client chat id
     # lives in `clients.notifier_config` (see NotifierBase / get_notifier).
     # Shared secrets stay here and never go in a per-client DB row.
-    # TelegramNotifier no-ops when this is missing.
+    # Optional at config time, but any client whose notifier_type is TELEGRAM
+    # will raise TELEGRAM_TOKEN_MISSING (logged, isolated) when this is unset —
+    # a misconfigured notifier is loud, never a silent no-op.
     telegram_bot_token: str | None = None
 
     # --- Lead sinks ----------------------------------------------------------
