@@ -1,0 +1,34 @@
+[project]
+name = "nemou-ig-bot"
+version = "0.1.0"
+description = "Standalone FastAPI bot-logic service (ported from the chat-bot-platform Next.js project)"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.128",
+    "uvicorn[standard]>=0.40",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.6",
+    # Runtime-only (lazy-imported); not required to run the test suite:
+    "supabase>=2.9",
+    "google-genai>=0.3",
+    "httpx>=0.28",
+    # Service-account JWT signing for GoogleSheetsLeadSink (crypt/jwt only —
+    # the token exchange and Sheets calls go over httpx).
+    "google-auth>=2.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    # Integration tests only (tests/integration) — real-Postgres verification.
+    "psycopg[binary]>=3.2",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.setuptools.packages.find]
+include = ["app*"]

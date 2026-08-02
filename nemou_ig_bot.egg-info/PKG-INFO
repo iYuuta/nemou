@@ -1,0 +1,16 @@
+Metadata-Version: 2.4
+Name: nemou-ig-bot
+Version: 0.1.0
+Summary: Standalone FastAPI bot-logic service (ported from the chat-bot-platform Next.js project)
+Requires-Python: >=3.10
+Requires-Dist: fastapi>=0.128
+Requires-Dist: uvicorn[standard]>=0.40
+Requires-Dist: pydantic>=2.10
+Requires-Dist: pydantic-settings>=2.6
+Requires-Dist: supabase>=2.9
+Requires-Dist: google-genai>=0.3
+Requires-Dist: httpx>=0.28
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.24; extra == "dev"
+Requires-Dist: psycopg[binary]>=3.2; extra == "dev"
