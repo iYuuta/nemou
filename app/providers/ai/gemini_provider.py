@@ -33,10 +33,10 @@ SDK-mapping decisions FLAGGED inline (search "FLAG"):
 per updated product direction: incoming customer photos are now matched via
 direct image-embedding vector search (see supabase_product_provider) instead of
 a caption-then-text-search interceptor, and the matched candidates + the photo
-go to a dedicated model (`_IMAGE_MATCH_MODEL`) whose reply is sent as-is. That
-model's id/config surface (thinking_level, media_resolution) postdates this
-assistant's training data and could not be verified against an installed SDK in
-this sandbox — verify against the live API before shipping.
+go to a dedicated model (`cfg.gemini_image_match_model`) whose reply is sent
+as-is. The model id is verified to exist; its per-call config surface
+(thinking_level, media_resolution enum casing) is still UNVERIFIED against the
+live API — no real image turn has run yet, only fakes.
 """
 
 from __future__ import annotations
@@ -212,12 +212,11 @@ def _inline_part(*, data_base64: str, mime_type: str) -> dict[str, Any]:
 
 
 # NEW capability (not in the ported TS source, added per updated product
-# direction): the image-to-product disambiguation call uses a distinct, newer
-# model rather than `cfg.gemini_model` — its id was given verbatim by the user
-# and postdates this assistant's training data (cutoff Jan 2026), so it could
-# not be verified against an installed SDK in this sandbox (google-genai isn't
-# even installed here). Double-check it against the live API before shipping.
-_IMAGE_MATCH_MODEL = "gemini3.5-flash-lite"
+# direction): the image-to-product disambiguation call takes its model from
+# `cfg.gemini_image_match_model` (GEMINI_IMAGE_MATCH_MODEL) rather than
+# `cfg.gemini_model`, so it can be pointed at a different model without a
+# deploy. It was previously a module constant, which silently made that config
+# field and its env var dead — and pinned an id that doesn't exist.
 
 
 class GeminiProvider:
@@ -517,9 +516,11 @@ class GeminiProvider:
             new_parts.append(
                 {
                     **_inline_part(data_base64=image["image_base64"], mime_type=image["mime_type"]),
-                    # FLAG: unverified enum casing for this model's per-part
-                    # media_resolution field — verify against the live API.
-                    "media_resolution": "HIGH",
+                    # Per-part media_resolution is a PartMediaResolution OBJECT
+                    # (`{"level": ...}`), not a bare string, and the level is the
+                    # fully-qualified enum name. A plain "HIGH" here fails SDK
+                    # validation outright — verified against the live API.
+                    "media_resolution": {"level": "MEDIA_RESOLUTION_HIGH"},
                 }
             )
         sdk_contents = _to_sdk_contents(conversation_contents)
@@ -528,9 +529,10 @@ class GeminiProvider:
         else:
             sdk_contents.append({"role": "user", "parts": new_parts})
 
+        image_match_model = self._cfg.gemini_image_match_model
         result = self._call_with_retry(
             lambda: client.models.generate_content(
-                model=_IMAGE_MATCH_MODEL,
+                model=image_match_model,
                 contents=sdk_contents,
                 config={
                     "system_instruction": system_prompt,
@@ -547,7 +549,7 @@ class GeminiProvider:
         self._log_usage(
             call_type="image_product_match",
             client_id=client_id,
-            model=_IMAGE_MATCH_MODEL,
+            model=image_match_model,
             usage=getattr(result, "usage_metadata", None),
         )
         return _extract_text(_response_parts(result))

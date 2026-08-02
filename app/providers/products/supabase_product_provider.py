@@ -35,7 +35,7 @@ from app.domain.entities import Product
 from app.errors import AppError
 from app.lib.supabase_client import get_supabase
 from app.lib.vector import format_vector
-from app.logging_config import log_error
+from app.logging_config import log_error, logger
 from app.repositories.mappers import map_product_row
 from app.services.product_embedding_service import ProductEmbeddingService
 
@@ -116,6 +116,48 @@ class SupabaseProductProvider:
         uses internally, extracted so a non-text query (e.g. an image
         embedding) can drive the same vector search. Same never-swallow error
         semantics as `search_products`'s search branch."""
+        data = self._rpc_search(
+            client_id=client_id, embedding=embedding, limit=limit, attributes=attributes
+        )
+
+        # DIVERGENCE from the TS source (deliberate — fixes an inherited bug).
+        # `p_attributes` is strict JSONB containment (`metadata @> p_attributes`),
+        # so a filter only matches on an exact key AND exact whole-value hit. The
+        # model, told only the generic `{"size":"M","color":"blue"}` example in
+        # the tool schema, reliably emits singular keys in the CUSTOMER's language
+        # ({"color":"noir"}) while catalog metadata uses the dashboard's plural
+        # English keys with comma-joined values ({"colors":"Black","sizes":"S, M, L"}).
+        # All three mismatch, so a filtered search returned 0 essentially every
+        # time it was used — and 0 here is indistinguishable from genuine
+        # out-of-stock, which is precisely how this module's own docstring says
+        # the bot must never be allowed to deny stock.
+        #
+        # So the filter is advisory, not authoritative: if it eliminated
+        # everything, fall back to the unfiltered vector ranking, which already
+        # ranks correctly on its own (the query text carries "noir"/"black"
+        # semantically). A filter that matches nothing is treated as a bad
+        # guess by the model, never as evidence of absence.
+        if not data and attributes:
+            logger.info(
+                "attribute_filter_matched_nothing_retrying_unfiltered",
+                {"client_id": client_id, "attributes": attributes},
+            )
+            data = self._rpc_search(
+                client_id=client_id, embedding=embedding, limit=limit, attributes=None
+            )
+
+        if not data:
+            return []
+        return [map_product_row(row) for row in data]
+
+    def _rpc_search(
+        self,
+        *,
+        client_id: str,
+        embedding: list[float],
+        limit: int | None,
+        attributes: dict[str, Any] | None,
+    ) -> Any:
         try:
             response = self._db.rpc(
                 "search_products",
@@ -129,11 +171,7 @@ class SupabaseProductProvider:
         except Exception as error:  # noqa: BLE001
             log_error("search_products_rpc_failed", {"client_id": client_id}, error)
             raise AppError("Product search failed", 502, "PRODUCT_SEARCH_FAILED")
-
-        data = response.data
-        if not data:
-            return []
-        return [map_product_row(row) for row in data]
+        return response.data
 
     def search_products_by_image(
         self,

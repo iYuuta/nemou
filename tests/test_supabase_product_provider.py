@@ -80,7 +80,9 @@ def test_search_embeds_query_and_calls_rpc(db):
 
 
 def test_search_passes_limit_and_attributes(db):
-    db.push([])
+    # Non-empty result on purpose: an empty one would (correctly) trigger the
+    # unfiltered-retry fallback below, and this test is only about pass-through.
+    db.push([_product_row()])
     provider = SupabaseProductProvider(FakeEmbedder(), client=db)
 
     provider.search_products(
@@ -279,3 +281,62 @@ def test_list_categories_empty_returns_empty(db):
     db.push(None)
     provider = SupabaseProductProvider(FakeEmbedder(), client=db)
     assert provider.list_categories("c1") == []
+
+
+# --- attribute-filter fallback (DIVERGENCE from the TS source) --------------
+# `p_attributes` is strict JSONB containment, and the model — given only the
+# generic `{"size":"M","color":"blue"}` example in the tool schema — emits
+# singular keys in the customer's language while catalog metadata uses plural
+# English keys with comma-joined values. A filtered search that matches nothing
+# must never be reported as "no such product".
+
+
+def test_attribute_filter_matching_nothing_falls_back_to_unfiltered(db):
+    db.push([]).push([_product_row(name="Hoodie oversize noir")])
+    provider = SupabaseProductProvider(FakeEmbedder(), client=db)
+
+    result = provider.search_products(
+        client_id="c1", query="hoodie", attributes={"color": "noir"}
+    )
+
+    assert [p.name for p in result] == ["Hoodie oversize noir"]
+    rpc_calls = [c for c in db.calls if c.get("rpc") == "search_products"]
+    assert len(rpc_calls) == 2
+    assert rpc_calls[0]["params"]["p_attributes"] == {"color": "noir"}
+    # Retry drops the filter but keeps the same vector and match count.
+    assert rpc_calls[1]["params"]["p_attributes"] is None
+    assert rpc_calls[1]["params"]["p_query_embedding"] == rpc_calls[0]["params"]["p_query_embedding"]
+    assert rpc_calls[1]["params"]["p_match_count"] == rpc_calls[0]["params"]["p_match_count"]
+
+
+def test_attribute_filter_that_matches_is_left_alone(db):
+    """A filter that genuinely narrows must still narrow — the fallback is only
+    for filters that eliminate everything, not a blanket disable."""
+    db.push([_product_row(name="Hoodie oversize noir")])
+    provider = SupabaseProductProvider(FakeEmbedder(), client=db)
+
+    result = provider.search_products(
+        client_id="c1", query="hoodie", attributes={"colors": "Black"}
+    )
+
+    assert [p.name for p in result] == ["Hoodie oversize noir"]
+    assert len([c for c in db.calls if c.get("rpc") == "search_products"]) == 1
+
+
+def test_empty_result_without_attributes_does_not_retry(db):
+    """Genuine no-match (no filter to blame) stays a single call — otherwise
+    every empty search would cost a redundant round trip."""
+    db.push([])
+    provider = SupabaseProductProvider(FakeEmbedder(), client=db)
+
+    assert provider.search_products(client_id="c1", query="hoodie") == []
+    assert len([c for c in db.calls if c.get("rpc") == "search_products"]) == 1
+
+
+def test_fallback_retry_rpc_failure_still_raises_502(db):
+    db.push([]).push_error(code="500")
+    provider = SupabaseProductProvider(FakeEmbedder(), client=db)
+
+    with pytest.raises(AppError) as exc:
+        provider.search_products(client_id="c1", query="hoodie", attributes={"color": "noir"})
+    assert exc.value.code == "PRODUCT_SEARCH_FAILED"

@@ -208,6 +208,9 @@ def _client(gen=None, embed=None):
 _SETTINGS = SimpleNamespace(
     gemini_api_key="key", gemini_model="test-model",
     gemini_embedding_model="embed-model", gemini_embedding_dimensions=8,
+    # Deliberately distinct from gemini_model so the image-match call can be
+    # asserted to use its OWN configured model, not the chat one.
+    gemini_image_match_model="image-match-model",
 )
 
 
@@ -358,7 +361,9 @@ def test_image_product_reply_uses_dedicated_model_not_main_one():
     )
     assert result == "This is our Denim Jacket."
     call = client.models.gen_calls[0]
-    assert call["model"] == gp._IMAGE_MATCH_MODEL
+    # Reads cfg.gemini_image_match_model (was a hardcoded module constant, which
+    # made GEMINI_IMAGE_MATCH_MODEL dead config).
+    assert call["model"] == "image-match-model"
     assert call["model"] != "test-model"  # not cfg.gemini_model
     assert call["config"]["system_instruction"] == "SYS"
     # Deliberately no temperature/top_p/thinking_config for this model family
@@ -425,3 +430,41 @@ def test_image_product_reply_multiple_images_all_attached_and_counted():
     assert "2 photos" in parts[0]["text"]
     image_parts = [p for p in parts if "inline_data" in p]
     assert [p["inline_data"]["mime_type"] for p in image_parts] == ["image/jpeg", "image/png"]
+
+
+def test_image_product_reply_request_validates_against_real_sdk_schema():
+    """Regression guard: the fake client above accepts ANY dict, so a request
+    shape the real SDK rejects passes every other test in this file. This one
+    round-trips the built contents through google-genai's own pydantic models.
+
+    Caught in production terms: per-part `media_resolution` was `"HIGH"`, but
+    the field is a PartMediaResolution object (`{"level": ...}`) — every real
+    image turn died in SDK validation before a request was ever sent.
+    """
+    from google.genai import types
+
+    client = _client(gen=[_resp([_part_text("ok")])])
+    _provider(client).generate_image_product_reply(
+        system_prompt="SYS",
+        conversation_contents=[{"role": "user", "parts": [{"text": "hi"}]}],
+        images=[
+            {"image_base64": "Zm9v", "mime_type": "image/jpeg"},
+            {"image_base64": "YmFy", "mime_type": "image/png"},
+        ],
+        candidates=[{"id": "p1", "name": "Denim Jacket"}],
+    )
+    call = client.models.gen_calls[0]
+    for content in call["contents"]:
+        types.Content.model_validate(content)
+
+    # ...and the level is a real PartMediaResolutionLevel member, not just any
+    # string (the SDK only warns on an unknown one, so validation alone would
+    # still let "HIGH" through).
+    levels = [
+        p["media_resolution"]["level"]
+        for content in call["contents"]
+        for p in content["parts"]
+        if "media_resolution" in p
+    ]
+    assert levels == ["MEDIA_RESOLUTION_HIGH"] * 2
+    assert all(lvl in {m.value for m in types.PartMediaResolutionLevel} for lvl in levels)

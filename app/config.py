@@ -52,9 +52,10 @@ class Settings(BaseSettings):
     gemini_embedding_dimensions: int = 3072
 
     # NEW (not in the ported TS source): dedicated model for the image-to-product
-    # disambiguation call — given verbatim by the user; unverified against my
-    # training data (cutoff Jan 2026), so double-check this id before shipping.
-    gemini_image_match_model: str = "gemini3.5-flash-lite"
+    # disambiguation call. Verified against the live models.list endpoint — this
+    # id exists; the previous default ("gemini3.5-flash-lite", no hyphen) did not
+    # and would have 404'd on the first real image turn.
+    gemini_image_match_model: str = "gemini-3.5-flash-lite"
 
     # AES-256-GCM key (base64, decodes to 32 bytes) for channel-token encryption.
     # env.ts requires it; kept optional here (like GEMINI_API_KEY) and validated
